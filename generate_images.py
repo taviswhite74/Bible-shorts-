@@ -1,18 +1,13 @@
+
 import os
 import json
-import time
-import requests
 from pathlib import Path
-from urllib.parse import quote
+from urllib.request import urlretrieve
 
-api_key = os.environ.get(
-    "POLLINATIONS_API_KEY", ""
-).strip()
+import fal_client
 
-if not api_key.startswith("sk_"):
-    raise ValueError(
-        "Missing or invalid Pollinations secret key."
-    )
+if not os.getenv("FAL_KEY", "").strip():
+    raise ValueError("Missing FAL_KEY GitHub secret.")
 
 with open("script.json", "r", encoding="utf-8") as f:
     script = json.load(f)
@@ -21,20 +16,15 @@ scenes = (
     script.get("visual_prompts")
     or script.get("image_prompts")
     or script.get("scenes")
+    or script.get("visuals")
 )
 
-if not isinstance(scenes, list) or not scenes:
-    raise ValueError("No visual prompts found.")
+if not isinstance(scenes, list) or len(scenes) < 6:
+    raise ValueError("Expected six visual prompts in script.json.")
 
-folder = Path("images")
-folder.mkdir(exist_ok=True)
+Path("images").mkdir(exist_ok=True)
 
-headers = {
-    "Authorization": f"Bearer {api_key}",
-    "User-Agent": "BibleShorts/1.0"
-}
-
-for i, scene in enumerate(scenes[:6], 1):
+for i, scene in enumerate(scenes[:6], start=1):
 
     if isinstance(scene, dict):
         scene = (
@@ -42,85 +32,43 @@ for i, scene in enumerate(scenes[:6], 1):
             or scene.get("image_prompt")
             or scene.get("prompt")
             or scene.get("description")
-            or json.dumps(scene)
+            or scene.get("visual")
         )
 
+    if not isinstance(scene, str) or not scene.strip():
+        raise ValueError(f"Invalid prompt for scene {i}")
+
     prompt = (
-        f"{scene}. "
-        "Photorealistic cinematic Bible scene, "
-        "historically authentic ancient clothing, "
-        "dramatic lighting, realistic faces, "
-        "epic atmosphere, detailed environment, "
-        "vertical 9:16 composition, "
-        "no text, no watermark."
+        scene + ", photorealistic biblical cinema, "
+        "historically accurate ancient clothing, "
+        "dramatic cinematic lighting, "
+        "realistic human anatomy, "
+        "highly detailed environments, "
+        "epic atmosphere, vertical composition, "
+        "no text, no watermark, no modern objects"
     )
-
-    url = (
-        "https://gen.pollinations.ai/image/"
-        + quote(prompt, safe="")
-    )
-
-    params = {
-        "model": "black-forest-labs/flux.1-schnell",
-        "width": 576,
-        "height": 1024,
-        "seed": int(time.time()) + i
-    }
 
     print(f"Generating scene {i}...", flush=True)
 
-    for attempt in range(3):
+    result = fal_client.subscribe(
+        "fal-ai/flux-2/flash",
+        arguments={
+            "prompt": prompt,
+            "image_size": {
+                "width": 768,
+                "height": 1360
+            },
+            "num_images": 1,
+            "output_format": "jpeg",
+            "enable_safety_checker": True
+        }
+    )
 
-        try:
-            response = requests.get(
-                url,
-                headers=headers,
-                params=params,
-                timeout=180
-            )
+    image_url = result["images"][0]["url"]
+    filename = f"images/scene_{i}.jpg"
 
-            if response.status_code == 401:
-                raise SystemExit(
-                    "ERROR: Invalid Pollinations API key."
-                )
+    urlretrieve(image_url, filename)
 
-            if response.status_code == 402:
-                raise SystemExit(
-                    "ERROR: Insufficient Pollinations credits."
-                )
+    print(f"SUCCESS: {filename}", flush=True)
 
-            if response.status_code == 403:
-                raise SystemExit(
-                    "ERROR: Check API key permissions."
-                )
-
-            response.raise_for_status()
-
-            if not response.headers.get(
-                "Content-Type", ""
-            ).startswith("image/"):
-                raise RuntimeError("Invalid image response.")
-
-            extension = (
-                ".png"
-                if response.content.startswith(b"\x89PNG")
-                else ".jpg"
-            )
-
-            output = folder / f"scene_{i:02d}{extension}"
-            output.write_bytes(response.content)
-
-            print(f"SUCCESS: Saved {output}")
-            break
-
-        except (requests.RequestException, RuntimeError) as e:
-            print(f"Attempt {attempt + 1} failed.")
-
-            if attempt == 2:
-                raise
-
-            time.sleep(30)
-
-    time.sleep(10)
-
-print("SUCCESS: All cinematic images generated.")
+print("SUCCESS: All six cinematic images generated.")
