@@ -25,8 +25,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg
 
-      - name: Test automation
-        run: |
-          python --version
-          ffmpeg -version
-          echo "Bible Shorts AI is ready for setup"
+      - name: Install AI software
+        run: pip install google-genai
+
+      - name: Generate Bible script
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: gemini-3.1-flash-lite
+        run: python generate_script.py
+
+      - name: Save generated script
+        uses: actions/upload-artifact@v4
+        with:
+          name: bible-script
+          path: script.json
+          retention-days: 1
