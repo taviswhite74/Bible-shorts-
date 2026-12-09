@@ -1,8 +1,18 @@
+import os
 import json
 import time
+import requests
 from pathlib import Path
-from urllib.request import Request, urlopen
-from urllib.parse import quote, urlencode
+from urllib.parse import quote
+
+api_key = os.environ.get(
+    "POLLINATIONS_API_KEY", ""
+).strip()
+
+if not api_key.startswith("sk_"):
+    raise ValueError(
+        "Missing or invalid Pollinations secret key."
+    )
 
 with open("script.json", "r", encoding="utf-8") as f:
     script = json.load(f)
@@ -14,10 +24,15 @@ scenes = (
 )
 
 if not isinstance(scenes, list) or not scenes:
-    raise ValueError("No visual prompts found in script.json")
+    raise ValueError("No visual prompts found.")
 
 folder = Path("images")
 folder.mkdir(exist_ok=True)
+
+headers = {
+    "Authorization": f"Bearer {api_key}",
+    "User-Agent": "BibleShorts/1.0"
+}
 
 for i, scene in enumerate(scenes[:6], 1):
 
@@ -32,7 +47,7 @@ for i, scene in enumerate(scenes[:6], 1):
 
     prompt = (
         f"{scene}. "
-        "Photorealistic cinematic biblical scene, "
+        "Photorealistic cinematic Bible scene, "
         "historically authentic ancient clothing, "
         "dramatic lighting, realistic faces, "
         "epic atmosphere, detailed environment, "
@@ -40,42 +55,72 @@ for i, scene in enumerate(scenes[:6], 1):
         "no text, no watermark."
     )
 
-    params = urlencode({
-        "width": 576,
-        "height": 1024,
-        "model": "black-forest-labs/flux.1-schnell",
-        "seed": int(time.time()) + i
-    })
-
     url = (
         "https://gen.pollinations.ai/image/"
         + quote(prompt, safe="")
-        + "?" + params
     )
 
-    print(f"Generating scene {i}...")
+    params = {
+        "model": "black-forest-labs/flux.1-schnell",
+        "width": 576,
+        "height": 1024,
+        "seed": int(time.time()) + i
+    }
 
-    request = Request(
-        url,
-        headers={"User-Agent": "BibleShorts/1.0"}
-    )
+    print(f"Generating scene {i}...", flush=True)
 
-    with urlopen(request, timeout=180) as response:
-        data = response.read()
+    for attempt in range(3):
 
-        if not response.headers.get(
-            "Content-Type", ""
-        ).startswith("image/"):
-            raise RuntimeError("Invalid image response")
+        try:
+            response = requests.get(
+                url,
+                headers=headers,
+                params=params,
+                timeout=180
+            )
 
-    extension = ".png" if data.startswith(
-        b"\x89PNG"
-    ) else ".jpg"
+            if response.status_code == 401:
+                raise SystemExit(
+                    "ERROR: Invalid Pollinations API key."
+                )
 
-    output = folder / f"scene_{i:02d}{extension}"
-    output.write_bytes(data)
+            if response.status_code == 402:
+                raise SystemExit(
+                    "ERROR: Insufficient Pollinations credits."
+                )
 
-    print(f"Saved: {output}")
-    time.sleep(15)
+            if response.status_code == 403:
+                raise SystemExit(
+                    "ERROR: Check API key permissions."
+                )
 
-print("SUCCESS: Cinematic images generated.")
+            response.raise_for_status()
+
+            if not response.headers.get(
+                "Content-Type", ""
+            ).startswith("image/"):
+                raise RuntimeError("Invalid image response.")
+
+            extension = (
+                ".png"
+                if response.content.startswith(b"\x89PNG")
+                else ".jpg"
+            )
+
+            output = folder / f"scene_{i:02d}{extension}"
+            output.write_bytes(response.content)
+
+            print(f"SUCCESS: Saved {output}")
+            break
+
+        except (requests.RequestException, RuntimeError) as e:
+            print(f"Attempt {attempt + 1} failed.")
+
+            if attempt == 2:
+                raise
+
+            time.sleep(30)
+
+    time.sleep(10)
+
+print("SUCCESS: All cinematic images generated.")
