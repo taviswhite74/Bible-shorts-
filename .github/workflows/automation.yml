@@ -33,7 +33,7 @@ jobs:
       - name: Generate Bible script
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: gemini-flash-latest
+          GEMINI_MODEL: gemini-3.1-flash-lite
         run: python generate_script.py
 
       - name: Generate AI voice
